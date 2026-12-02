@@ -160,9 +160,9 @@
       }
       D.pending = null;
     }
-    // A pasted OpenAI API key (keep its exact letters, hide it from the chat)
-    const km = text.match(/^(?:my\s+)?(?:openai|ai|api)\s*(?:api\s*)?key\s*(?:is|:)?\s*(sk-[A-Za-z0-9_\-]{20,})\s*$/i) || text.match(/^\s*(sk-(?:proj-|svcacct-)?[A-Za-z0-9_\-]{20,})\s*$/);
-    if (km) { const mm = D.chat[D.chat.length - 1]; if (mm && mm.from === 'me') mm.text = '🔑 OpenAI key (hidden)'; return exec(D, { type: 'ai-key', key: km[1] }, ''); }
+    // A pasted Gemini API key (keep its exact letters, hide it from the chat)
+    const km = text.match(/^(?:my\s+)?(?:gemini|google|ai|api)\s*(?:api\s*)?key\s*(?:is|:)?\s*((?:AIza[0-9A-Za-z_\-]{30,}|AQ\.[0-9A-Za-z_.\-]{20,}))\s*$/i) || text.match(/^\s*((?:AIza[0-9A-Za-z_\-]{30,}|AQ\.[0-9A-Za-z_.\-]{20,}))\s*$/);
+    if (km) { const mm = D.chat[D.chat.length - 1]; if (mm && mm.from === 'me') mm.text = '🔑 Gemini key (hidden)'; return exec(D, { type: 'ai-key', key: km[1] }, ''); }
     // Several spends in one message: "tea 20, samosa 30, auto 60"
     const multi = multiItems(D, text);
     if (multi) return multi;
@@ -175,7 +175,7 @@
     D._noAI = true;
     try { const multi = multiItems(D, text); if (multi) return multi; return exec(D, L.parse(text, ctx(D)), text); } finally { D._noAI = false; }
   }
-  function aiReady(D) { return !!(D.ai && D.ai.on && D.ai.key && /^sk-/.test(D.ai.key) && !/^sk-ant-/.test(D.ai.key)); }
+  function aiReady(D) { return !!(D.ai && D.ai.on && D.ai.key && /^(AIza|AQ\.)/.test(D.ai.key)); }
   // Send to the AI brain only what the rules can't handle well
   function wantsAI(D, it, text) {
     if (!aiReady(D) || D._noAI) return false;
@@ -241,9 +241,9 @@
         return say(D, '✓ ' + (it.cat === '__all' ? 'Monthly budget' : esc(it.cat) + ' budget') + ' removed.', { type: 'ask', options: [opt('Undo', { do: 'undo' })] });
       case 'sms-off': snapshot(D, 'payment detection'); D.sms.enabled = false; return say(D, '📴 Payment detection is off. Say <b>turn on payment detection</b> any time.');
       case 'layout': return layoutOp(D, it);
-      case 'ai-key': D.ai = Object.assign({ on: true }, D.ai, { key: it.key, on: true, model: '' }); return say(D, '🔑 Saved your OpenAI key. Smart mode is on! Try asking me anything, like <b>am I spending more on weekends?</b>');
-      case 'ai-toggle': D.ai = Object.assign({}, D.ai, { on: it.on }); return say(D, it.on ? (D.ai.key ? '🧠 Smart mode is on.' : '🧠 Smart mode needs an OpenAI API key. Tap below to set it up.') : '🧠 Smart mode is off. I\'ll use my built-in rules only.', !D.ai.key && it.on ? { type: 'ask', options: [opt('Set up smart mode', { do: 'sheet', sheet: 'ai' }, 'black')] } : undefined);
-      case 'ai': if (!aiReady(D)) return say(D, '🧠 Smart mode needs an OpenAI API key first.', { type: 'ask', options: [opt('Set up smart mode', { do: 'sheet', sheet: 'ai' }, 'black')] }); return { effect: { type: 'ai', text: it.text } };
+      case 'ai-key': D.ai = Object.assign({ on: true }, D.ai, { key: it.key, on: true, model: '' }); return say(D, '🔑 Saved your Gemini key. Smart mode is on! Try asking me anything, like <b>am I spending more on weekends?</b>');
+      case 'ai-toggle': D.ai = Object.assign({}, D.ai, { on: it.on }); return say(D, it.on ? (D.ai.key ? '🧠 Smart mode is on.' : '🧠 Smart mode needs a Gemini API key. Tap below to set it up.') : '🧠 Smart mode is off. I\'ll use my built-in rules only.', !D.ai.key && it.on ? { type: 'ask', options: [opt('Set up smart mode', { do: 'sheet', sheet: 'ai' }, 'black')] } : undefined);
+      case 'ai': if (!aiReady(D)) return say(D, '🧠 Smart mode needs a Gemini API key first.', { type: 'ask', options: [opt('Set up smart mode', { do: 'sheet', sheet: 'ai' }, 'black')] }); return { effect: { type: 'ai', text: it.text } };
       case 'chat-keep': return chatKeep(D, it.days);
       case 'chat-clear': D.chatClearedAt = clock().getTime(); return say(D, '🧹 Fresh chat! Everything you logged is still saved.');
       case 'delete': return deleteEntries(D, it);
@@ -840,7 +840,7 @@
       { label: 'Reminders', value: D.reminders.on ? 'on · ' + hourText(Math.floor(D.reminders.morning), 0) + ' & ' + hourText(Math.floor(D.reminders.night), 0) : 'off' },
       { label: 'Payment detection', value: D.sms.enabled ? 'on' : 'off' },
       { label: 'Chat history', value: D.chatKeep < 0 ? 'forever' : D.chatKeep === 0 ? 'today only' : (D.chatKeep == null ? 7 : D.chatKeep) + ' days' },
-      { label: 'Smart mode (OpenAI)', value: D.ai && D.ai.key ? (D.ai.on ? 'on' : 'off') : 'not set up' },
+      { label: 'Smart mode (Gemini)', value: D.ai && D.ai.key ? (D.ai.on ? 'on' : 'off') : 'not set up' },
       { label: 'Theme', value: D.theme === 'dark' ? 'dark' : 'light' },
       { label: 'Last backup', value: D.lastBackup ? new Date(D.lastBackup).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : 'never' },
     ];

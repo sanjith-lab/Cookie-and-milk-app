@@ -1,4 +1,4 @@
-/* Cookie & Milk: the smart brain (OpenAI API, free data-sharing tokens on small models).
+/* Cookie & Milk: the smart brain (Gemini 3.1 Flash-Lite via Google's free Gemini API).
    Privacy: people's names are swapped for PersonA, PersonB..., UPI IDs and account numbers are removed,
    and only totals plus the last few entries are sent. The AI never changes data itself: it answers with
    Cookie commands, which run through the normal rules with Undo. All maths stays on the phone. */
@@ -35,25 +35,26 @@ COMMAND LANGUAGE (use these exact styles):${COMMANDS}`;
     try { return JSON.parse(m[0]); } catch (e) { return null; }
   }
 
-  // ---------------- OpenAI API ----------------
-  const API = 'https://api.openai.com/v1';
-  // Small models covered by OpenAI's free daily tokens when data sharing is on
-  const MODELS = ['gpt-5.6-luna', 'gpt-5.4-nano-2026-03-17', 'gpt-5.6-terra', 'gpt-5.4-mini-2026-03-17', 'gpt-5-mini-2025-08-07'];
+  // ---------------- Gemini API ----------------
+  const API = 'https://generativelanguage.googleapis.com/v1beta';
+  // Flash-Lite first (cheap, fast, free tier); other current models only if Google refuses it
+  const MODELS = ['gemini-3.1-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-flash-latest'];
   let RELAY = '';
   async function direct(path, body, key) {
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const t = setTimeout(() => ctrl && ctrl.abort(), 45000);
     try {
-      const res = await fetch(API + '/' + path, Object.assign({ method: body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' } }, body ? { body: JSON.stringify(body) } : {}, ctrl ? { signal: ctrl.signal } : {}));
+      const res = await fetch(API + '/' + path, Object.assign({ method: body ? 'POST' : 'GET', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' } }, body ? { body: JSON.stringify(body) } : {}, ctrl ? { signal: ctrl.signal } : {}));
       const txt = await res.text(); let json = null; try { json = JSON.parse(txt); } catch (e) {}
       return { ok: res.ok, status: res.status, json, txt };
     } finally { clearTimeout(t); }
   }
-  // Through the user's own Apps Script on script.google.com (for networks that block the API)
+  // Through the user's own Apps Script on script.google.com (for networks that block Google's AI host)
   async function viaRelay(path, body, key) {
-    const res = await fetch(RELAY, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ provider: 'openai', path, body: body || null, apiKey: key }) });
+    const res = await fetch(RELAY, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ provider: 'gemini', path, body: body || null, apiKey: key }) });
     const txt = await res.text(); let j = null; try { j = JSON.parse(txt); } catch (e) {}
     if (!j || typeof j.status !== 'number') throw Object.assign(new Error('relay'), { detail: res.ok ? 'The relay URL didn\'t answer like Cookie\'s relay script.' : 'Relay HTTP ' + res.status });
+    if (j.status === 400 && /bad request/.test(j.body || '')) throw Object.assign(new Error('relay'), { detail: 'your relay script is the old version. Paste the new Gemini relay code in it and deploy a new version.' });
     let json = null; try { json = JSON.parse(j.body); } catch (e) {}
     return { ok: j.status >= 200 && j.status < 300, status: j.status, json, txt: j.body };
   }
@@ -68,22 +69,25 @@ COMMAND LANGUAGE (use these exact styles):${COMMANDS}`;
     }
     return viaRelay(path, body, key);
   }
-  const apiMsg = (r) => { const e = r && r.json && r.json.error; return e ? (e.code ? e.code + ': ' : '') + String(e.message || '').slice(0, 160) : 'HTTP ' + (r && r.status); };
+  const apiMsg = (r) => { const e = r && r.json && r.json.error; return e ? (e.status ? e.status + ': ' : '') + String(e.message || '').slice(0, 160) : 'HTTP ' + (r && r.status); };
   async function generate(D, text) {
     const key = D.ai && D.ai.key; if (!key) throw new Error('nokey');
     RELAY = (D.ai.relay || '').trim();
-    const models = [D.ai.model].concat(MODELS).filter((m, i, a) => m && a.indexOf(m) === i);
+    const models = [D.ai.model].concat(MODELS).filter((m, i, a) => m && /^gemini-/.test(m) && a.indexOf(m) === i);
     let last = null;
     for (const model of models) {
-      let body = { model, max_completion_tokens: 2000, response_format: { type: 'json_object' }, messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: text }] };
+      let body = { systemInstruction: { parts: [{ text: SYSTEM }] }, contents: [{ role: 'user', parts: [{ text }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 2048, responseMimeType: 'application/json' } };
       for (let attempt = 0; attempt < 3; attempt++) {
-        const r = await http('chat/completions', body, key);
-        if (r.ok) { const c = r.json && r.json.choices && r.json.choices[0]; D.ai.model = model; D.ai.used = (D.ai.used || 0) + 1; return (c && c.message && c.message.content) || ''; }
-        const msg = apiMsg(r);
-        if (r.status === 401 || r.status === 403 && /key|auth/i.test(r.txt || '')) throw Object.assign(new Error('badkey'), { detail: msg });
-        if (/insufficient_quota|credit_balance|billing/i.test(r.txt || '')) { last = Object.assign(new Error('quota'), { detail: msg }); break; }
-        if (r.status === 400 && /response_format|json/i.test(r.txt || '') && body.response_format) { body = Object.assign({}, body); delete body.response_format; continue; }
-        if (r.status === 404 || r.status === 403 || (r.status === 400 && /model/i.test(r.txt || ''))) { last = Object.assign(new Error('model'), { detail: msg }); break; }
+        const r = await http('models/' + model + ':generateContent', body, key);
+        if (r.ok) {
+          const c = r.json && r.json.candidates && r.json.candidates[0];
+          const out = c && c.content && c.content.parts ? c.content.parts.map((p) => p.text || '').join('') : '';
+          D.ai.model = model; D.ai.used = (D.ai.used || 0) + 1; return out;
+        }
+        const msg = apiMsg(r), t = r.txt || '';
+        if (r.status === 401 || /API_KEY_INVALID|API key not valid|PERMISSION_DENIED.*key|unregistered callers/i.test(t)) throw Object.assign(new Error('badkey'), { detail: msg });
+        if (r.status === 404 || /no longer available|not found|not supported/i.test(t)) { last = Object.assign(new Error('model'), { detail: msg }); break; }
+        if (r.status === 400 && /responseMimeType|response_mime_type/i.test(t) && body.generationConfig.responseMimeType) { body = JSON.parse(JSON.stringify(body)); delete body.generationConfig.responseMimeType; continue; }
         if (r.status === 429 || r.status >= 500) { last = Object.assign(new Error(r.status === 429 ? 'limit' : 'busy'), { detail: msg }); await new Promise((res) => setTimeout(res, 1500 * (attempt + 1))); continue; }
         throw Object.assign(new Error('http' + r.status), { detail: msg });
       }
@@ -111,14 +115,13 @@ COMMAND LANGUAGE (use these exact styles):${COMMANDS}`;
   }
   function errorText(e) {
     const m = (e && e.message) || '';
-    if (m === 'nokey') return 'Smart mode needs an OpenAI API key.';
-    if (m === 'badkey') return 'OpenAI didn\'t accept the key' + (e.detail ? ' (' + e.detail + ')' : '') + '. Copy it again from platform.openai.com/api-keys, it starts with sk-.';
-    if (m === 'quota') return 'No free tokens or credit available. In OpenAI settings turn on "Share inputs and outputs" (free daily tokens), or add credit under Billing.';
-    if (m === 'busy') return 'OpenAI is busy for a moment. Try again in a minute 🍪';
-    if (m === 'limit') return 'Too many requests, or today\'s free tokens are used up. Try again later 🍪';
-    if (m === 'model') return 'Your OpenAI account can\'t use the small models yet' + (e.detail ? ' (' + e.detail + ')' : '') + '.';
+    if (m === 'nokey') return 'Smart mode needs a Gemini API key.';
+    if (m === 'badkey') return 'Google didn\'t accept the key' + (e.detail ? ' (' + e.detail + ')' : '') + '. Copy it again from aistudio.google.com/apikey.';
+    if (m === 'busy') return 'Gemini is busy for a moment. Try again in a minute 🍪';
+    if (m === 'limit') return 'Too many requests, or today\'s free Gemini limit is used up. Try again later 🍪';
+    if (m === 'model') return 'Google won\'t let this key use Gemini Flash-Lite right now' + (e.detail ? ' (' + e.detail + ')' : '') + '.';
     if (m === 'relay') return 'The relay didn\'t work' + (e.detail ? ': ' + e.detail : '.');
-    if (netErr(e)) return RELAY ? 'I couldn\'t reach your relay script. Check your internet.' : 'I couldn\'t reach OpenAI. Check your internet, or add the relay URL in Settings › Smart mode.';
+    if (netErr(e)) return RELAY ? 'I couldn\'t reach your relay script. Check your internet.' : 'I couldn\'t reach Gemini. Check your internet, or add the relay URL in Settings › Smart mode.';
     return 'My smart brain had a hiccup (' + m + (e.detail ? ', ' + e.detail : '') + '). Try again in a bit.';
   }
   const api = { interpret, check, errorText, extractJSON, SYSTEM };
